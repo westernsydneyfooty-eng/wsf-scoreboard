@@ -1,0 +1,231 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WSF Premium Scoreboard</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: transparent;
+  font-family: Arial, sans-serif;
+  color: white;
+}
+#scoreboard {
+  width: min(760px, 100%);
+  padding: 8px;
+  text-align: center;
+}
+.brand {
+  background: #efb43c;
+  color: #111;
+  font-weight: 900;
+  font-style: italic;
+  padding: 7px;
+  width: 65%;
+  margin: auto;
+  border-radius: 6px 6px 0 0;
+}
+.match {
+  display: flex;
+  align-items: stretch;
+  background: #111;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.team {
+  flex: 1;
+  padding: 18px 8px;
+  font-size: clamp(12px, 3vw, 24px);
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+#home { background: #333; }
+#away { background: #a51d32; }
+.score {
+  min-width: 12%;
+  padding: 10px 5px;
+  font-size: clamp(24px, 6vw, 48px);
+  font-weight: 900;
+}
+.clock {
+  min-width: 20%;
+  padding: 12px 4px;
+}
+#timer {
+  color: #efb43c;
+  font-size: clamp(16px, 4vw, 28px);
+  font-weight: bold;
+}
+#period { font-size: 11px; }
+#division {
+  background: #efb43c;
+  color: #111;
+  font-weight: bold;
+  width: 40%;
+  margin: auto;
+  padding: 5px;
+}
+#sponsor {
+  background: #111;
+  padding: 7px;
+  width: 75%;
+  margin: 3px auto;
+  font-size: 13px;
+  font-weight: bold;
+}
+#announcement {
+  background: #efb43c;
+  color: #111;
+  font-size: 32px;
+  font-weight: 900;
+  padding: 12px;
+}
+#controls {
+  background: #202020;
+  padding: 16px;
+  max-width: 760px;
+}
+button, input, select {
+  padding: 10px;
+  margin: 4px;
+  border-radius: 5px;
+  border: 0;
+  font-size: 16px;
+}
+button {
+  background: #efb43c;
+  color: #111;
+  font-weight: bold;
+  cursor: pointer;
+}
+</style>
+</head>
+<body>
+
+<div id="scoreboard">
+  <div class="brand">WESTERNSYDNEYFOOTY LIVE</div>
+  <div class="match">
+    <div class="team" id="home">HOME</div>
+    <div class="score" id="homeScore">0</div>
+    <div class="clock">
+      <div id="timer">00:00</div>
+      <div id="period">1ST HALF</div>
+    </div>
+    <div class="score" id="awayScore">0</div>
+    <div class="team" id="away">AWAY</div>
+  </div>
+  <div id="division">U14s</div>
+  <div id="sponsor">YOUR SPONSOR HERE</div>
+  <div id="announcement" hidden>TRY!</div>
+</div>
+
+<div id="controls">
+  <h2>WSF Match Controls</h2>
+
+  <h3>Home Team</h3>
+  <input placeholder="Team name"
+    oninput="change('home',this.value)">
+  <input type="color" value="#333333"
+    oninput="colour('home',this.value)">
+  <br>
+  <button onclick="add('home',4,true)">TRY +4</button>
+  <button onclick="add('home',2)">+2</button>
+  <button onclick="add('home',1)">+1</button>
+  <button onclick="add('home',-1)">-1</button>
+
+  <h3>Away Team</h3>
+  <input placeholder="Team name"
+    oninput="change('away',this.value)">
+  <input type="color" value="#a51d32"
+    oninput="colour('away',this.value)">
+  <br>
+  <button onclick="add('away',4,true)">TRY +4</button>
+  <button onclick="add('away',2)">+2</button>
+  <button onclick="add('away',1)">+1</button>
+  <button onclick="add('away',-1)">-1</button>
+
+  <h3>Match Settings</h3>
+  <input placeholder="Age division"
+    oninput="change('division',this.value)">
+  <input placeholder="Sponsor name"
+    oninput="change('sponsor',this.value)">
+  <select onchange="change('period',this.value)">
+    <option>1ST HALF</option>
+    <option>HALF TIME</option>
+    <option>2ND HALF</option>
+    <option>FULL TIME</option>
+  </select>
+
+  <h3>Match Timer</h3>
+  <button onclick="start()">Start</button>
+  <button onclick="pause()">Pause</button>
+  <button onclick="resetTimer()">Reset Timer</button>
+  <br>
+  <button onclick="resetMatch()">Reset Match</button>
+</div>
+
+<script>
+const el = id => document.getElementById(id);
+let seconds = 0;
+let interval = null;
+let announcementTimeout;
+
+function change(id,value) {
+  el(id).textContent = value;
+}
+function colour(id,value) {
+  el(id).style.background = value;
+}
+function add(team,points,isTry=false) {
+  const score = el(team+'Score');
+  score.textContent = Math.max(
+    0, Number(score.textContent)+points
+  );
+  if(isTry) {
+    el('announcement').textContent =
+      'TRY! '+el(team).textContent;
+    el('announcement').hidden = false;
+    clearTimeout(announcementTimeout);
+    announcementTimeout = setTimeout(()=>{
+      el('announcement').hidden = true;
+    },4000);
+  }
+}
+function displayTime() {
+  el('timer').textContent =
+    String(Math.floor(seconds/60)).padStart(2,'0')
+    +':'+String(seconds%60).padStart(2,'0');
+}
+function start() {
+  if(interval !== null) return;
+  interval = setInterval(()=>{
+    seconds++;
+    displayTime();
+  },1000);
+}
+function pause() {
+  clearInterval(interval);
+  interval = null;
+}
+function resetTimer() {
+  pause();
+  seconds = 0;
+  displayTime();
+}
+function resetMatch() {
+  if(!confirm('Reset the match?')) return;
+  change('homeScore',0);
+  change('awayScore',0);
+  change('period','1ST HALF');
+  el('announcement').hidden = true;
+  resetTimer();
+}
+if(new URLSearchParams(location.search).has('overlay')) {
+  el('controls').style.display = 'none';
+}
+</script>
+</body>
+</html>
