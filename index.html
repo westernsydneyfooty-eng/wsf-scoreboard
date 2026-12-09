@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -83,7 +82,7 @@ body {
   font-weight: 900;
   padding: 12px;
 }
-#controls {
+#controls, #login {
   background: #202020;
   padding: 16px;
   max-width: 760px;
@@ -94,12 +93,23 @@ button, input, select {
   border-radius: 5px;
   border: 0;
   font-size: 16px;
+  max-width: 95%;
 }
 button {
   background: #efb43c;
   color: #111;
   font-weight: bold;
   cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+}
+#status {
+  color: #efb43c;
+  padding: 8px;
+}
+[hidden] {
+  display: none !important;
 }
 </style>
 </head>
@@ -122,14 +132,30 @@ button {
   <div id="announcement" hidden>TRY!</div>
 </div>
 
-<div id="controls">
-  <h2>WSF Match Controls</h2>
+<div id="login" hidden>
+  <h2>WSF Administrator Login</h2>
+  <input id="email" type="email"
+    placeholder="Email address">
+  <br>
+  <input id="password" type="password"
+    placeholder="Password">
+  <br>
+  <button onclick="login()">Login</button>
+  <p id="loginError"></p>
+</div>
 
+<div id="controls" hidden>
+  <h2>WSF Match Controls</h2>
+  <div id="status">Connecting...</div>
+  <button onclick="logout()">Logout</button>
+
+  <fieldset id="matchControls" disabled>
   <h3>Home Team</h3>
-  <input placeholder="Team name"
-    oninput="change('home',this.value)">
-  <input type="color" value="#333333"
-    oninput="colour('home',this.value)">
+  <input id="homeInput" placeholder="Team name"
+    onchange="change('home',this.value)">
+  <input id="homeColour" type="color"
+    value="#333333"
+    onchange="change('homeColour',this.value)">
   <br>
   <button onclick="add('home',4,true)">TRY +4</button>
   <button onclick="add('home',2)">+2</button>
@@ -137,10 +163,11 @@ button {
   <button onclick="add('home',-1)">-1</button>
 
   <h3>Away Team</h3>
-  <input placeholder="Team name"
-    oninput="change('away',this.value)">
-  <input type="color" value="#a51d32"
-    oninput="colour('away',this.value)">
+  <input id="awayInput" placeholder="Team name"
+    onchange="change('away',this.value)">
+  <input id="awayColour" type="color"
+    value="#a51d32"
+    onchange="change('awayColour',this.value)">
   <br>
   <button onclick="add('away',4,true)">TRY +4</button>
   <button onclick="add('away',2)">+2</button>
@@ -148,11 +175,12 @@ button {
   <button onclick="add('away',-1)">-1</button>
 
   <h3>Match Settings</h3>
-  <input placeholder="Age division"
-    oninput="change('division',this.value)">
-  <input placeholder="Sponsor name"
-    oninput="change('sponsor',this.value)">
-  <select onchange="change('period',this.value)">
+  <input id="divisionInput" placeholder="Age division"
+    onchange="change('division',this.value)">
+  <input id="sponsorInput" placeholder="Sponsor name"
+    onchange="change('sponsor',this.value)">
+  <select id="periodInput"
+    onchange="change('period',this.value)">
     <option>1ST HALF</option>
     <option>HALF TIME</option>
     <option>2ND HALF</option>
@@ -165,67 +193,256 @@ button {
   <button onclick="resetTimer()">Reset Timer</button>
   <br>
   <button onclick="resetMatch()">Reset Match</button>
+  </fieldset>
 </div>
 
-<script>
-const el = id => document.getElementById(id);
-let seconds = 0;
-let interval = null;
-let announcementTimeout;
+<script type="module">
 
-function change(id,value) {
-  el(id).textContent = value;
+import { initializeApp } from
+"https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+
+import {
+  getDatabase, ref, onValue, runTransaction
+} from
+"https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+
+import {
+  getAuth, signInWithEmailAndPassword,
+  signOut, onAuthStateChanged
+} from
+"https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCMsrn4f8ahIz8RhjENkjwwXUwj-r6Ox8Q",
+  authDomain: "wsf-scoreboard-3e260.firebaseapp.com",
+  databaseURL: "https://wsf-scoreboard-3e260-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "wsf-scoreboard-3e260",
+  storageBucket: "wsf-scoreboard-3e260.firebasestorage.app",
+  messagingSenderId: "724390335512",
+  appId: "1:724390335512:web:dc22d36eed4e89c3e4df6d"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const auth = getAuth(app);
+const matchRef = ref(db,"scoreboard");
+const adminUID = "lUJLUgdfAVZ2DVkdgFAhOhZlNix1";
+
+const el = id => document.getElementById(id);
+const overlay = new URLSearchParams(
+  location.search
+).has("overlay");
+
+const defaults = {
+  home: "HOME",
+  away: "AWAY",
+  homeScore: 0,
+  awayScore: 0,
+  homeColour: "#333333",
+  awayColour: "#a51d32",
+  division: "U14s",
+  sponsor: "YOUR SPONSOR HERE",
+  period: "1ST HALF",
+  seconds: 0,
+  running: false,
+  startedAt: 0,
+  announcement: "",
+  announcementUntil: 0
+};
+
+let state = {...defaults};
+let offset = 0;
+let connected = false;
+let loaded = false;
+
+const now = () => Date.now() + offset;
+
+function isAdmin() {
+  return auth.currentUser?.uid === adminUID;
 }
-function colour(id,value) {
-  el(id).style.background = value;
+
+function refreshStatus() {
+  el("status").textContent =
+    connected && loaded
+      ? "LIVE CONNECTION ACTIVE"
+      : "Connecting / Offline";
+  el("matchControls").disabled =
+    !connected || !loaded || !isAdmin();
 }
-function add(team,points,isTry=false) {
-  const score = el(team+'Score');
-  score.textContent = Math.max(
-    0, Number(score.textContent)+points
-  );
-  if(isTry) {
-    el('announcement').textContent =
-      'TRY! '+el(team).textContent;
-    el('announcement').hidden = false;
-    clearTimeout(announcementTimeout);
-    announcementTimeout = setTimeout(()=>{
-      el('announcement').hidden = true;
-    },4000);
-  }
+
+onValue(ref(db,".info/serverTimeOffset"),snap=>{
+  offset = snap.val() || 0;
+});
+
+onValue(ref(db,".info/connected"),snap=>{
+  connected = snap.val() === true;
+  refreshStatus();
+});
+
+function elapsed(s) {
+  return Math.max(0, Math.floor(
+    Number(s.seconds || 0) +
+    (s.running
+      ? Math.max(0,now()-s.startedAt)/1000
+      : 0)
+  ));
 }
+
 function displayTime() {
-  el('timer').textContent =
-    String(Math.floor(seconds/60)).padStart(2,'0')
-    +':'+String(seconds%60).padStart(2,'0');
+  const seconds = elapsed(state);
+  el("timer").textContent =
+    String(Math.floor(seconds/60)).padStart(2,"0")
+    + ":" +
+    String(seconds%60).padStart(2,"0");
+
+  el("announcement").hidden =
+    !state.announcement ||
+    now() >= state.announcementUntil;
 }
-function start() {
-  if(interval !== null) return;
-  interval = setInterval(()=>{
-    seconds++;
-    displayTime();
-  },1000);
-}
-function pause() {
-  clearInterval(interval);
-  interval = null;
-}
-function resetTimer() {
-  pause();
-  seconds = 0;
+
+function render() {
+  ["home","away","homeScore","awayScore",
+   "division","sponsor","period"].forEach(id=>{
+    el(id).textContent = state[id];
+  });
+
+  el("home").style.background = state.homeColour;
+  el("away").style.background = state.awayColour;
+  el("announcement").textContent = state.announcement;
+
+  const inputs = {
+    homeInput:"home",
+    awayInput:"away",
+    homeColour:"homeColour",
+    awayColour:"awayColour",
+    divisionInput:"division",
+    sponsorInput:"sponsor",
+    periodInput:"period"
+  };
+
+  Object.entries(inputs).forEach(([id,key])=>{
+    if(document.activeElement !== el(id)) {
+      el(id).value = state[key];
+    }
+  });
+
   displayTime();
 }
-function resetMatch() {
-  if(!confirm('Reset the match?')) return;
-  change('homeScore',0);
-  change('awayScore',0);
-  change('period','1ST HALF');
-  el('announcement').hidden = true;
-  resetTimer();
+
+onValue(matchRef,snap=>{
+  state = {...defaults,...(snap.val() || {})};
+  loaded = true;
+  render();
+  refreshStatus();
+},error=>{
+  loaded = false;
+  refreshStatus();
+  el("status").textContent = error.message;
+});
+
+setInterval(displayTime,200);
+
+async function modify(fn) {
+  if(!isAdmin() || !connected || !loaded) {
+    alert("Administrator login and connection required.");
+    return;
+  }
+  try {
+    await runTransaction(matchRef,current=>{
+      const next = {...defaults,...(current || {})};
+      fn(next);
+      return next;
+    },{applyLocally:false});
+  } catch(error) {
+    alert(error.message);
+  }
 }
-if(new URLSearchParams(location.search).has('overlay')) {
-  el('controls').style.display = 'none';
-}
+
+window.login = async function() {
+  el("loginError").textContent = "";
+  try {
+    await signInWithEmailAndPassword(
+      auth,
+      el("email").value.trim(),
+      el("password").value
+    );
+    el("password").value = "";
+    if(!isAdmin()) {
+      await signOut(auth);
+      el("loginError").textContent =
+        "This account is not authorised.";
+    }
+  } catch(error) {
+    el("loginError").textContent =
+      "Login failed: " + error.message;
+  }
+};
+
+window.logout = async function() {
+  await signOut(auth);
+};
+
+onAuthStateChanged(auth,user=>{
+  el("login").hidden = overlay || isAdmin();
+  el("controls").hidden = overlay || !isAdmin();
+  refreshStatus();
+});
+
+window.change = function(key,value) {
+  modify(s=>{ s[key] = value; });
+};
+
+window.add = function(team,points,isTry=false) {
+  modify(s=>{
+    const key = team+"Score";
+    s[key] = Math.max(0,Number(s[key])+points);
+    if(isTry) {
+      s.announcement = "TRY! "+s[team];
+      s.announcementUntil = now()+4000;
+    }
+  });
+};
+
+window.start = function() {
+  modify(s=>{
+    if(!s.running) {
+      s.running = true;
+      s.startedAt = now();
+    }
+  });
+};
+
+window.pause = function() {
+  modify(s=>{
+    s.seconds = elapsed(s);
+    s.running = false;
+    s.startedAt = 0;
+  });
+};
+
+window.resetTimer = function() {
+  modify(s=>{
+    s.seconds = 0;
+    s.running = false;
+    s.startedAt = 0;
+  });
+};
+
+window.resetMatch = function() {
+  if(!confirm("Reset the match?")) return;
+  modify(s=>{
+    s.homeScore = 0;
+    s.awayScore = 0;
+    s.seconds = 0;
+    s.running = false;
+    s.startedAt = 0;
+    s.period = "1ST HALF";
+    s.announcement = "";
+    s.announcementUntil = 0;
+  });
+};
+
+render();
 </script>
 </body>
 </html>
